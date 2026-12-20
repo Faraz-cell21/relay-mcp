@@ -5,8 +5,9 @@ uses the Model Context Protocol (MCP) to discover and call tools.
 
 **Available today** — Chat with a Groq-hosted model from your terminal.
 Relay remembers earlier turns and can call built-in tools to count words
-and read the current UTC time. MCP server connections and interactive
-approval prompts are planned for later phases.
+and read the current UTC time. An independent MCP client can also use
+Relay's Wikipedia research server. Connecting that server to Relay chat
+and adding interactive approval prompts are planned for later phases.
 
 ## Run locally
 
@@ -64,6 +65,25 @@ You: Use the UTC time tool to tell me the current time.
 Each tool must be explicitly approved in the code before its handler can
 run. Relay allows up to four rounds of tool use and eight tool calls per
 user turn.
+
+## Try the Wikipedia research server
+
+From the project root, configure your MCP client to launch the server
+with `python -m app.mcp.servers.research_server` using the Python
+environment where Relay is installed. The server communicates over
+standard input and output. It needs internet access to Wikipedia and runs
+without a Groq API key.
+
+The server exposes `search_wikipedia`. Pass a `query` and an optional
+`limit` from 1 to 20 (default 5). The result contains a `results` list
+with a title, plain-text snippet and article URL for each match.
+
+You can also run the independent client test, which simulates Wikipedia's
+HTTP responses and uses a real MCP subprocess connection.
+
+```bash
+python -m unittest discover -s tests/integration -v
+```
 
 ## End goal
 
