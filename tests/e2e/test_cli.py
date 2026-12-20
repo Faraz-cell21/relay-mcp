@@ -1,7 +1,9 @@
 import io
 import json
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import httpx
@@ -39,8 +41,21 @@ def tool_call(name: str, arguments: str, call_id: str = "call_1") -> dict:
     }
 
 
+FIXTURE_SERVER = """
+from mcp.server.mcpserver import MCPServer
+
+server = MCPServer("Fixture")
+
+@server.tool()
+def double_number(value: int) -> dict[str, int]:
+    return {"doubled": value * 2}
+
+server.run(transport="stdio")
+"""
+
+
 class ChatCLITests(unittest.TestCase):
-    def run_session(self, user_input, responses):
+    def run_session(self, user_input, responses, *chat_args):
         requests = []
         responses = iter(responses)
 
@@ -50,6 +65,7 @@ class ChatCLITests(unittest.TestCase):
             return next(responses)
 
         output, errors = io.StringIO(), io.StringIO()
+        config = nullcontext() if chat_args else patch("app.main.load_mcp_config", return_value=[])
         with httpx.Client(transport=httpx.MockTransport(handle_request)) as http:
             client = Groq(
                 api_key="test-key",
@@ -58,14 +74,15 @@ class ChatCLITests(unittest.TestCase):
                 max_retries=0,
             )
             with (
+                config,
                 patch("app.main.load_settings", return_value=Settings("test-model", "test-key")),
                 patch("groq.Groq", return_value=client),
-                patch("sys.argv", ["relay-mcp", "chat"]),
+                patch("sys.argv", ["relay-mcp", "chat", *chat_args]),
                 patch("sys.stdin", io.StringIO(user_input)),
                 redirect_stdout(output),
                 redirect_stderr(errors),
             ):
-                self.assertEqual(main(), 0)
+                self.assertEqual(main(), 0, errors.getvalue())
             self.assertTrue(http.is_closed)
         return requests, output.getvalue(), errors.getvalue()
 
@@ -173,6 +190,40 @@ class ChatCLITests(unittest.TestCase):
         handler.assert_not_called()
         self.assertEqual(len(requests), 1)
         self.assertIn("tool execution limit", errors)
+
+    def test_configured_server_exposes_and_runs_a_new_tool(self):
+        name = "mcp_fixture_double_number"
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "mcp.json"
+            config.write_text(json.dumps({"servers": [{
+                "name": "fixture",
+                "command": "{python}",
+                "args": ["-c", FIXTURE_SERVER],
+                "approved": True,
+            }]}), encoding="utf-8")
+            requests, output, errors = self.run_session(
+                "Double 21.\n/exit\n",
+                [
+                    completion(None, tool_call(name, '{"value":"21"}')),
+                    completion(None, tool_call(name, '{"value":21}', "call_2")),
+                    completion("The answer is 42."),
+                ],
+                "--mcp-config", str(config),
+            )
+
+        definitions = {item["function"]["name"]: item["function"] for item in requests[0]["tools"]}
+        self.assertIn("count_words", definitions)
+        schema = definitions[name]["parameters"]
+        self.assertEqual(schema["properties"]["value"]["type"], "integer")
+        self.assertEqual(schema["required"], ["value"])
+        self.assertEqual(json.loads(requests[1]["messages"][-1]["content"]), {
+            "error": "Invalid tool arguments.",
+        })
+        result = requests[2]["messages"][-1]
+        self.assertEqual(result["tool_call_id"], "call_2")
+        self.assertEqual(json.loads(result["content"]), {"result": {"doubled": 42}})
+        self.assertIn("Relay: The answer is 42.", output)
+        self.assertEqual(errors, "")
 
     def test_chat_requires_key(self):
         errors = io.StringIO()

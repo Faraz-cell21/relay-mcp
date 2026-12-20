@@ -5,9 +5,8 @@ uses the Model Context Protocol (MCP) to discover and call tools.
 
 **Available today** — Chat with a Groq-hosted model from your terminal.
 Relay remembers earlier turns and can call built-in tools to count words
-and read the current UTC time. An independent MCP client can also use
-Relay's Wikipedia research server. Connecting that server to Relay chat
-and adding interactive approval prompts are planned for later phases.
+and read the current UTC time. Chat also discovers tools from configured
+MCP servers, including Relay's Wikipedia research server.
 
 ## Run locally
 
@@ -62,11 +61,27 @@ You: Use the word-count tool to count the words in "Relay can call local tools".
 You: Use the UTC time tool to tell me the current time.
 ```
 
-Each tool must be explicitly approved in the code before its handler can
-run. Relay allows up to four rounds of tool use and eight tool calls per
+Relay allows up to four rounds of tool use and eight tool calls per
 user turn.
 
-## Try the Wikipedia research server
+## Use MCP tools from chat
+
+From the project root, `relay-mcp chat` reads `configs/mcp_servers.json`
+and discovers tools once at startup. The included configuration exposes
+Wikipedia search as `mcp_research_search_wikipedia`. Try asking Relay to
+search Wikipedia for an article on the Model Context Protocol.
+
+Add trusted stdio servers to the `servers` array, or select another file
+with `relay-mcp chat --mcp-config path/to/servers.json`. Each entry has a
+unique `name`, a `command`, optional `args`, and optional `approved`.
+Use `{python}` as the command to launch a Python server with the same
+interpreter as Relay. Relative paths use the directory you launch Relay from.
+An empty `servers` array starts a chat with only built-in tools.
+
+Relay starts every configured server for discovery. Set `"approved": true`
+to let chat invoke tools from that server. The default is `false`.
+
+## Use the Wikipedia research server from another MCP client
 
 From the project root, configure your MCP client to launch the server
 with `python -m app.mcp.servers.research_server` using the Python
@@ -87,10 +102,7 @@ python -m unittest discover -s tests/integration -v
 
 ## End goal
 
-Add a compatible MCP server through configuration and use its tools from
-the same terminal session without changing the agent's Python code.
-
-For example, a future version should be able to handle this request:
+A future version should be able to handle this request:
 
 > Research PostgreSQL and MongoDB, compare their indexing features, and
 > save the comparison to a Markdown file.

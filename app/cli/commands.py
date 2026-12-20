@@ -1,6 +1,7 @@
 """Read user input and handle one chat turn at a time."""
 
 import sys
+from collections.abc import Iterable
 
 from app.agent.orchestrator import Orchestrator
 from app.agent.state import Conversation
@@ -9,11 +10,12 @@ from app.llm.base import ProviderError, ToolChatProvider
 from app.llm.prompts import SYSTEM_PROMPT
 from app.tools.local_tools import LOCAL_TOOLS
 from app.tools.registry import ToolRegistry
+from app.tools.schemas import Tool
 
 
-def run_chat(provider: ToolChatProvider) -> None:
+def run_chat(provider: ToolChatProvider, remote_tools: Iterable[Tool] = ()) -> None:
     conversation = Conversation(SYSTEM_PROMPT)
-    agent = Orchestrator(provider, ToolRegistry(LOCAL_TOOLS))
+    agent = Orchestrator(provider, ToolRegistry((*LOCAL_TOOLS, *remote_tools)))
     interactive = sys.stdin.isatty()
     if interactive:
         print("Relay chat. Type /exit or press Ctrl+D to leave.")

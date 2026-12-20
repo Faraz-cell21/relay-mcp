@@ -5,7 +5,7 @@ import json
 from pydantic import ValidationError
 
 from app.tools.registry import ToolRegistry
-from app.tools.schemas import ToolRequest, ToolResult
+from app.tools.schemas import InvalidToolArguments, ToolRequest, ToolResult
 
 
 class ToolExecutor:
@@ -21,7 +21,7 @@ class ToolExecutor:
 
         try:
             arguments = tool.arguments.model_validate_json(request.arguments)
-        except ValidationError:
+        except (InvalidToolArguments, ValidationError):
             return ToolResult(request.id, '{"error": "Invalid tool arguments."}')
 
         try:

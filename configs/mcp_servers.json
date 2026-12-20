@@ -1,0 +1,10 @@
+{
+  "servers": [
+    {
+      "name": "research",
+      "command": "{python}",
+      "args": ["-m", "app.mcp.servers.research_server"],
+      "approved": true
+    }
+  ]
+}
