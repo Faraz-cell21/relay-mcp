@@ -2,14 +2,18 @@
 
 import sys
 
+from app.agent.orchestrator import Orchestrator
 from app.agent.state import Conversation
 from app.cli.display import show_error, show_reply
-from app.llm.base import ChatProvider, ProviderError
+from app.llm.base import ProviderError, ToolChatProvider
 from app.llm.prompts import SYSTEM_PROMPT
+from app.tools.local_tools import LOCAL_TOOLS
+from app.tools.registry import ToolRegistry
 
 
-def run_chat(provider: ChatProvider) -> None:
+def run_chat(provider: ToolChatProvider) -> None:
     conversation = Conversation(SYSTEM_PROMPT)
+    agent = Orchestrator(provider, ToolRegistry(LOCAL_TOOLS))
     interactive = sys.stdin.isatty()
     if interactive:
         print("Relay chat. Type /exit or press Ctrl+D to leave.")
@@ -28,10 +32,9 @@ def run_chat(provider: ChatProvider) -> None:
             continue
 
         try:
-            reply = provider.complete(conversation.messages_for(prompt))
+            reply = agent.reply(conversation, prompt)
         except ProviderError as error:
             show_error(str(error))
             continue
 
-        conversation.record_turn(prompt, reply)
         show_reply(reply)

@@ -4,8 +4,9 @@ Relay MCP is a Python command-line assistant for learning how an AI agent
 uses the Model Context Protocol (MCP) to discover and call tools.
 
 **Available today** — Chat with a Groq-hosted model from your terminal.
-Relay remembers earlier messages during the current session. MCP server
-connections, tool execution and approval prompts are still in development.
+Relay remembers earlier turns and can call built-in tools to count words
+and read the current UTC time. MCP server connections and interactive
+approval prompts are planned for later phases.
 
 ## Run locally
 
@@ -50,7 +51,19 @@ You: Give me a Python example of the first capability you mentioned.
 
 Type `/exit` or press Ctrl+D to quit. Each new session starts with an
 empty chat history. Your messages and conversation context are sent to
-Groq when you ask a question.
+Groq when you ask a question. Tool calls and results are included in that
+context.
+
+To try the built-in tools, ask:
+
+```text
+You: Use the word-count tool to count the words in "Relay can call local tools".
+You: Use the UTC time tool to tell me the current time.
+```
+
+Each tool must be explicitly approved in the code before its handler can
+run. Relay allows up to four rounds of tool use and eight tool calls per
+user turn.
 
 ## End goal
 

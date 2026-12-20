@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 
 from groq import (
+    NOT_GIVEN,
     APIConnectionError,
     APIError,
     APIStatusError,
@@ -12,9 +13,10 @@ from groq import (
     PermissionDeniedError,
     RateLimitError,
 )
-from groq.types.chat import ChatCompletionMessageParam
+from groq.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
 from app.llm.base import Message, ProviderError
+from app.tools.schemas import Tool, ToolRequest
 
 
 class GroqChatProvider:
@@ -23,19 +25,59 @@ class GroqChatProvider:
         self._model = model
 
     def complete(self, messages: Sequence[Message]) -> str:
+        reply = self.complete_with_tools(messages, ())
+        if not reply.content:
+            raise ProviderError("Groq returned an empty reply. Try again.")
+        return reply.content
+
+    def complete_with_tools(
+        self, messages: Sequence[Message], tools: Sequence[Tool]
+    ) -> Message:
         payload: list[ChatCompletionMessageParam] = []
         for message in messages:
             if message.role == "system":
-                payload.append({"role": "system", "content": message.content})
+                payload.append({"role": "system", "content": message.content or ""})
             elif message.role == "user":
-                payload.append({"role": "user", "content": message.content})
+                payload.append({"role": "user", "content": message.content or ""})
+            elif message.role == "tool":
+                payload.append({
+                    "role": "tool",
+                    "content": message.content or "",
+                    "tool_call_id": message.tool_call_id or "",
+                })
+            elif message.tool_calls:
+                payload.append({
+                    "role": "assistant",
+                    "content": message.content,
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {"name": call.name, "arguments": call.arguments},
+                        }
+                        for call in message.tool_calls
+                    ],
+                })
             else:
                 payload.append({"role": "assistant", "content": message.content})
+
+        definitions: list[ChatCompletionToolParam] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.arguments.model_json_schema(),
+                },
+            }
+            for tool in tools
+        ]
 
         try:
             response = self._client.chat.completions.create(
                 model=self._model,
                 messages=payload,
+                tools=definitions or NOT_GIVEN,
                 max_completion_tokens=4096,
             )
         except AuthenticationError:
@@ -60,7 +102,14 @@ class GroqChatProvider:
         except APIError:
             raise ProviderError("Groq returned an invalid response. Try again.") from None
 
-        content = response.choices[0].message.content if response.choices else None
-        if not content or not content.strip():
+        if not response.choices:
             raise ProviderError("Groq returned an empty reply. Try again.")
-        return content.strip()
+        reply = response.choices[0].message
+        content = reply.content.strip() if reply.content else None
+        calls = tuple(
+            ToolRequest(call.id, call.function.name, call.function.arguments)
+            for call in reply.tool_calls or ()
+        )
+        if not content and not calls:
+            raise ProviderError("Groq returned an empty reply. Try again.")
+        return Message("assistant", content, calls)

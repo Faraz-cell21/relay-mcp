@@ -1,5 +1,7 @@
 """In-memory conversation history for a single chat session."""
 
+from collections.abc import Sequence
+
 from app.llm.base import Message
 
 
@@ -13,4 +15,8 @@ class Conversation:
 
     def record_turn(self, prompt: str, reply: str) -> None:
         """Save the user and assistant messages together after a successful reply."""
-        self._messages.extend((Message("user", prompt), Message("assistant", reply)))
+        self.record_messages(prompt, (Message("assistant", reply),))
+
+    def record_messages(self, prompt: str, messages: Sequence[Message]) -> None:
+        """Store a completed turn, including paired tool calls and results."""
+        self._messages.extend((Message("user", prompt), *messages))

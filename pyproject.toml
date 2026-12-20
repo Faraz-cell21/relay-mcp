@@ -7,7 +7,7 @@ name = "relay-mcp"
 version = "0.1.0"
 description = "Command-line assistant for working with MCP tools"
 requires-python = ">=3.10"
-dependencies = ["groq>=0.31,<1", "python-dotenv>=1.0,<2"]
+dependencies = ["groq>=0.31,<1", "python-dotenv>=1.0,<2", "pydantic>=2,<3"]
 
 [project.scripts]
 relay-mcp = "app.main:main"
