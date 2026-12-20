@@ -6,6 +6,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -16,7 +18,7 @@ class Settings:
 def load_settings(env_file: Path = Path(".env")) -> Settings:
     """Prefer shell variables over values in the working directory's .env."""
     values = {**dotenv_values(env_file), **os.environ}
-    model = (values.get("GROQ_MODEL", "llama-3.3-70b-versatile") or "").strip()
+    model = (values.get("GROQ_MODEL", DEFAULT_GROQ_MODEL) or "").strip()
     if not model:
         raise ValueError("GROQ_MODEL cannot be blank")
 
