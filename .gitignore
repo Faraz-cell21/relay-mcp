@@ -4,6 +4,7 @@
 !.env.example
 /configs/*.local.json
 /configs/*.local.yaml
+/configs/*.local.yml
 
 # Python environments and bytecode
 .venv/
