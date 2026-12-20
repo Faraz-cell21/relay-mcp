@@ -40,3 +40,6 @@ htmlcov/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Local development roadmap
+/ROADMAP.md
