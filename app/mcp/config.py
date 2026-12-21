@@ -19,6 +19,7 @@ class ServerConfig(BaseModel):
     command: Command
     args: list[str] = Field(default_factory=list)
     approved: bool = False
+    ask_by_default: bool = False
 
     @property
     def executable(self) -> str:

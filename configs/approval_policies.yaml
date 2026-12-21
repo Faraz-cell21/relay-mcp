@@ -1,0 +1,7 @@
+# Rules match the exact tool names exposed in chat.
+count_words: allow
+utc_time: allow
+mcp_research_search_wikipedia: allow
+mcp_filesystem_write_file: ask
+mcp_time_get_current_time: allow
+mcp_time_convert_time: deny

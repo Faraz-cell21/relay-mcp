@@ -1,6 +1,7 @@
 """Run model requests and tool calls for a single user turn."""
 
 from app.agent.state import Conversation
+from app.approvals.manager import ApprovalManager
 from app.llm.base import Message, ProviderError, ToolChatProvider
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
@@ -10,10 +11,15 @@ MAX_TOOL_CALLS = 8
 
 
 class Orchestrator:
-    def __init__(self, provider: ToolChatProvider, registry: ToolRegistry) -> None:
+    def __init__(
+        self,
+        provider: ToolChatProvider,
+        registry: ToolRegistry,
+        approvals: ApprovalManager | None = None,
+    ) -> None:
         self._provider = provider
         self._registry = registry
-        self._executor = ToolExecutor(registry)
+        self._executor = ToolExecutor(registry, approvals)
 
     def reply(self, conversation: Conversation, prompt: str) -> str:
         history = conversation.messages_for(prompt)

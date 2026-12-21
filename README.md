@@ -6,7 +6,8 @@ uses the Model Context Protocol (MCP) to discover and call tools.
 **Available today** — Chat with a Groq-hosted model from your terminal.
 Relay remembers earlier turns and can call built-in tools to count words
 and read the current UTC time. Chat also discovers tools from configured
-MCP servers, including Relay's Wikipedia research server.
+MCP servers. Relay can search Wikipedia and save a report after you
+approve the write.
 
 ## Run locally
 
@@ -67,19 +68,69 @@ user turn.
 ## Use MCP tools from chat
 
 From the project root, `relay-mcp chat` reads `configs/mcp_servers.json`
-and discovers tools once at startup. The included configuration exposes
-Wikipedia search as `mcp_research_search_wikipedia`. Try asking Relay to
-search Wikipedia for an article on the Model Context Protocol.
+and discovers tools once at startup. The default configuration starts
+the Wikipedia research and filesystem servers.
 
 Add trusted stdio servers to the `servers` array, or select another file
 with `relay-mcp chat --mcp-config path/to/servers.json`. Each entry has a
-unique `name`, a `command`, optional `args`, and optional `approved`.
+unique `name`, a `command`, and optional `args`, `approved`, and
+`ask_by_default` fields.
 Use `{python}` as the command to launch a Python server with the same
 interpreter as Relay. Relative paths use the directory you launch Relay from.
 An empty `servers` array starts a chat with only built-in tools.
 
-Relay starts every configured server for discovery. Set `"approved": true`
-to let chat invoke tools from that server. The default is `false`.
+Relay starts every configured server for discovery. Only configure
+commands you trust to run locally. Set `"approved": true` to let chat
+invoke tools from that server. The default is `false`.
+
+### Approval rules
+
+Relay reads `configs/approval_policies.yaml`. A rule maps an exact tool name
+to `allow`, `ask`, or `deny`. For servers approved for tool use, the
+matching rule takes precedence over the server default. Without a matching
+rule, approved tools run automatically unless their server sets
+`"ask_by_default": true`. Use `relay-mcp chat --approval-policies path/to/rules.yaml`
+to choose a different policy file.
+
+An `ask` rule shows the tool name and its validated arguments in an
+interactive terminal. Type `y` or `yes` to approve that call. Enter, any
+other answer, or end of input declines it. Piped chat also declines calls
+that need approval.
+
+### Save a research report
+
+From the project root, create the configured output directory and start
+chat in a terminal.
+
+~~~bash
+mkdir -p .relay/reports
+relay-mcp chat
+~~~
+
+~~~text
+You: Research PostgreSQL and MongoDB indexing on Wikipedia and save a Markdown summary as indexing.md.
+~~~
+
+Review the proposed path and content before responding to the confirmation
+prompt. Relative paths are based on `.relay/reports`. The filesystem server
+can create or replace UTF-8 files in that directory and its existing
+subdirectories. It rejects absolute paths, parent traversal, and symlinks
+inside the directory. Change the `--root` argument in the server config to
+use a different output directory.
+
+### Add the external Time MCP server
+
+Install the optional dependency and select the configuration that runs
+the upstream server alongside research and filesystem.
+[Time MCP Server documentation](https://github.com/modelcontextprotocol/servers/tree/main/src/time)
+
+~~~bash
+python -m pip install -e '.[time-server]'
+relay-mcp chat --mcp-config configs/mcp_servers_with_time.json
+~~~
+
+Try asking for the current time in `Asia/Karachi`. The bundled policy
+allows `mcp_time_get_current_time` and denies `mcp_time_convert_time`.
 
 ## Use the Wikipedia research server from another MCP client
 
@@ -99,15 +150,3 @@ HTTP responses and uses a real MCP subprocess connection.
 ```bash
 python -m unittest discover -s tests/integration -v
 ```
-
-## End goal
-
-A future version should be able to handle this request:
-
-> Research PostgreSQL and MongoDB, compare their indexing features, and
-> save the comparison to a Markdown file.
-
-Relay would discover tools from research and filesystem servers, gather
-the relevant information, draft the comparison, and ask for approval
-before writing the file. It would then report where the file was saved
-or explain which step failed.

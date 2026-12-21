@@ -67,4 +67,5 @@ def adapt_tool(
         arguments=MCPArguments(definition.input_schema),
         handler=invoke,
         approved=server.approved,
+        ask_by_default=server.ask_by_default,
     )

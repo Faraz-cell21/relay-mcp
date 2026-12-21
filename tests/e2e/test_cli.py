@@ -2,6 +2,7 @@ import io
 import json
 import unittest
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -53,9 +54,22 @@ def double_number(value: int) -> dict[str, int]:
 server.run(transport="stdio")
 """
 
+RESEARCH_FIXTURE = """
+from unittest.mock import AsyncMock, patch
+
+from app.integrations.wikipedia import SearchHit
+from app.mcp.servers.research_server import server
+
+search = AsyncMock(return_value=[
+    SearchHit(title="Example", snippet="A research snippet.", url="https://example.org")
+])
+with patch("app.integrations.wikipedia.search_wikipedia", search):
+    server.run(transport="stdio")
+"""
+
 
 class ChatCLITests(unittest.TestCase):
-    def run_session(self, user_input, responses, *chat_args):
+    def run_session(self, user_input, responses, *chat_args, interactive=False):
         requests = []
         responses = iter(responses)
 
@@ -65,7 +79,13 @@ class ChatCLITests(unittest.TestCase):
             return next(responses)
 
         output, errors = io.StringIO(), io.StringIO()
-        config = nullcontext() if chat_args else patch("app.main.load_mcp_config", return_value=[])
+        stdin = io.StringIO(user_input)
+        stdin.isatty = lambda: interactive
+        config = (
+            nullcontext()
+            if "--mcp-config" in chat_args
+            else patch("app.main.load_mcp_config", return_value=[])
+        )
         with httpx.Client(transport=httpx.MockTransport(handle_request)) as http:
             client = Groq(
                 api_key="test-key",
@@ -78,7 +98,7 @@ class ChatCLITests(unittest.TestCase):
                 patch("app.main.load_settings", return_value=Settings("test-model", "test-key")),
                 patch("groq.Groq", return_value=client),
                 patch("sys.argv", ["relay-mcp", "chat", *chat_args]),
-                patch("sys.stdin", io.StringIO(user_input)),
+                patch("sys.stdin", stdin),
                 redirect_stdout(output),
                 redirect_stderr(errors),
             ):
@@ -160,6 +180,24 @@ class ChatCLITests(unittest.TestCase):
         self.assertIn("Relay: Tool denied.", output)
         self.assertEqual(errors, "")
 
+    def test_custom_policy_can_deny_an_approved_tool(self):
+        handler = Mock()
+        counter = Tool("counter", "A tool approved by default.", ToolArguments, handler, approved=True)
+        with TemporaryDirectory() as directory:
+            policy = Path(directory) / "policy.yaml"
+            policy.write_text("counter: deny\n", encoding="utf-8")
+            with patch("app.cli.commands.LOCAL_TOOLS", (counter,)):
+                requests, _, errors = self.run_session(
+                    "Run the counter.\n",
+                    [completion(None, tool_call("counter", "{}")), completion("Tool denied.")],
+                    "--approval-policies", str(policy),
+                )
+        handler.assert_not_called()
+        self.assertEqual(
+            json.loads(requests[1]["messages"][-1]["content"]), {"error": "Tool execution denied."}
+        )
+        self.assertEqual(errors, "")
+
     def test_round_limit_stops_execution_and_discards_unfinished_turn(self):
         handler = Mock(return_value=1)
         tool = Tool("example", "Example tool.", ToolArguments, handler, approved=True)
@@ -223,6 +261,99 @@ class ChatCLITests(unittest.TestCase):
         self.assertEqual(result["tool_call_id"], "call_2")
         self.assertEqual(json.loads(result["content"]), {"result": {"doubled": 42}})
         self.assertIn("Relay: The answer is 42.", output)
+        self.assertEqual(errors, "")
+
+    def phase_six_config(self, root, *, include_time=False):
+        config_name = "mcp_servers_with_time.json" if include_time else "mcp_servers.json"
+        config = json.loads((Path("configs") / config_name).read_text(encoding="utf-8"))
+        servers = {server["name"]: server for server in config["servers"]}
+        servers["research"]["args"] = ["-c", RESEARCH_FIXTURE]
+        servers["filesystem"]["args"][-1] = str(root)
+        config_path = root.parent / "mcp.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        return "--mcp-config", str(config_path)
+
+    def test_research_can_be_saved_after_terminal_approval(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "reports"
+            root.mkdir()
+            report = "# Example\n\nA research snippet. https://example.org\n"
+            requests, output, errors = self.run_session(
+                "Research Example and save the report.\nyes\n/exit\n",
+                [
+                    completion(None, tool_call("mcp_research_search_wikipedia", '{"query":"Example"}')),
+                    completion(None, tool_call("mcp_filesystem_write_file", json.dumps({
+                        "path": "report.md", "content": report,
+                    }), "write")),
+                    completion("Saved report.md."),
+                ],
+                *self.phase_six_config(root),
+                interactive=True,
+            )
+            self.assertEqual((root / "report.md").read_text(encoding="utf-8"), report)
+
+        researched = json.loads(requests[1]["messages"][-1]["content"])
+        self.assertEqual(researched["result"]["results"][0]["snippet"], "A research snippet.")
+        self.assertEqual(requests[2]["messages"][-1]["tool_call_id"], "write")
+        self.assertEqual(
+            json.loads(requests[2]["messages"][-1]["content"]), {"result": {"path": "report.md"}}
+        )
+        self.assertIn("Run this tool? [y/N]", output)
+        self.assertIn('"path": "report.md"', output)
+        self.assertIn("Saved report.md.", output)
+        self.assertEqual(errors, "")
+
+    def test_rejected_writes_leave_existing_and_new_paths_unchanged(self):
+        for interactive, response in ((True, "n\n"), (False, "")):
+            with self.subTest(interactive=interactive), TemporaryDirectory() as directory:
+                root = Path(directory) / "reports"
+                root.mkdir()
+                existing = root / "existing.md"
+                existing.write_bytes(b"original\r\n")
+                tools = [
+                    tool_call("mcp_filesystem_write_file", json.dumps({
+                        "path": name, "content": "changed",
+                    }), name)
+                    for name in ("existing.md", "new.md")
+                ]
+                requests, output, errors = self.run_session(
+                    f"Write two reports.\n{response * 2}/exit\n",
+                    [completion(None, *tools), completion("Writes were denied.")],
+                    *self.phase_six_config(root),
+                    interactive=interactive,
+                )
+                self.assertEqual(existing.read_bytes(), b"original\r\n")
+                self.assertEqual(list(root.iterdir()), [existing])
+                for result in requests[1]["messages"][-2:]:
+                    self.assertEqual(json.loads(result["content"]), {"error": "Tool execution denied."})
+                self.assertEqual(output.count("Run this tool?"), 2 if interactive else 0)
+                self.assertEqual(errors, "")
+
+    @unittest.skipUnless(find_spec("mcp_server_time"), "Install the time-server extra")
+    def test_routes_to_the_external_time_server_and_enforces_its_rules(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "reports"
+            root.mkdir()
+            requests, _, errors = self.run_session(
+                "Get local time and look up Example.\n/exit\n",
+                [
+                    completion(
+                        None,
+                        tool_call("mcp_time_get_current_time", '{"timezone":"Asia/Karachi"}', "time"),
+                        tool_call("mcp_research_search_wikipedia", '{"query":"Example"}', "research"),
+                        tool_call("mcp_time_convert_time", "{}", "denied"),
+                    ),
+                    completion("Finished."),
+                ],
+                *self.phase_six_config(root, include_time=True),
+            )
+        results = {
+            item["tool_call_id"]: json.loads(item["content"])
+            for item in requests[1]["messages"][-3:]
+        }
+        self.assertEqual(results["time"]["result"]["timezone"], "Asia/Karachi")
+        self.assertEqual(results["research"]["result"]["results"][0]["title"], "Example")
+        self.assertEqual(results["denied"], {"error": "Tool execution denied."})
         self.assertEqual(errors, "")
 
     def test_chat_requires_key(self):

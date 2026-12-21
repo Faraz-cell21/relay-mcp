@@ -43,3 +43,4 @@ class Tool:
     arguments: ArgumentSchema
     handler: Callable[..., Any]
     approved: bool = False
+    ask_by_default: bool = False

@@ -5,6 +5,13 @@
       "command": "{python}",
       "args": ["-m", "app.mcp.servers.research_server"],
       "approved": true
+    },
+    {
+      "name": "filesystem",
+      "command": "{python}",
+      "args": ["-m", "app.mcp.servers.filesystem_server", "--root", ".relay/reports"],
+      "approved": true,
+      "ask_by_default": true
     }
   ]
 }
