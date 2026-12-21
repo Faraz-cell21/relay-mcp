@@ -5,16 +5,17 @@ import sys
 from typing import Any
 
 
-def show_reply(reply: str) -> None:
+def _safe_text(text: str) -> str:
     # Drop control characters so model output cannot send terminal commands.
-    safe_reply = "".join(
-        char for char in reply if char.isprintable() or char in "\n\t"
-    )
-    print(f"Relay: {safe_reply}", flush=True)
+    return "".join(char for char in text if char.isprintable() or char in "\n\t")
+
+
+def show_reply(reply: str) -> None:
+    print(f"Relay: {_safe_text(reply)}", flush=True)
 
 
 def show_error(message: str) -> None:
-    print(f"Error: {message}", file=sys.stderr, flush=True)
+    print(f"Error: {_safe_text(message)}", file=sys.stderr, flush=True)
 
 
 def confirm_tool_call(name: str, arguments: dict[str, Any]) -> bool:

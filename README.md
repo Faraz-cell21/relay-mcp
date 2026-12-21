@@ -3,11 +3,10 @@
 Relay MCP is a Python command-line assistant for learning how an AI agent
 uses the Model Context Protocol (MCP) to discover and call tools.
 
-**Available today** — Chat with a Groq-hosted model from your terminal.
-Relay remembers earlier turns and can call built-in tools to count words
-and read the current UTC time. Chat also discovers tools from configured
-MCP servers. Relay can search Wikipedia and save a report after you
-approve the write.
+Chat with a Groq-hosted model from your terminal. Relay can plan multi-step
+tasks, use tools and resources from configured MCP servers, and run MCP
+prompts you select. The bundled servers let Relay search Wikipedia and
+save a report after you approve the write.
 
 ## Run locally
 
@@ -52,8 +51,10 @@ You: Give me a Python example of the first capability you mentioned.
 
 Type `/exit` or press Ctrl+D to quit. Each new session starts with an
 empty chat history. Your messages and conversation context are sent to
-Groq when you ask a question. Tool calls and results are included in that
-context.
+Groq when you ask a question. Relay retains up to 12 prior turns within
+a 24,000-character history budget and drops older turns as complete
+groups, keeping tool calls paired with their results. Large tool results
+are sent as marked previews.
 
 To try the built-in tools, ask:
 
@@ -63,13 +64,17 @@ You: Use the UTC time tool to tell me the current time.
 ```
 
 Relay allows up to four rounds of tool use and eight tool calls per
-user turn.
+user turn, including plan updates. For multi-step tasks, the model can
+update its plan after a failed call and continue independent work. Relay
+lists any pending or blocked plan steps with the result. If a provider
+error or the execution limit interrupts a turn, Relay retains the calls
+and results it already received for follow-up questions.
 
 ## Use MCP tools from chat
 
 From the project root, `relay-mcp chat` reads `configs/mcp_servers.json`
-and discovers tools once at startup. The default configuration starts
-the Wikipedia research and filesystem servers.
+and discovers tools and server capabilities at startup. The default
+configuration starts the Wikipedia research and filesystem servers.
 
 Add trusted stdio servers to the `servers` array, or select another file
 with `relay-mcp chat --mcp-config path/to/servers.json`. Each entry has a
@@ -81,7 +86,8 @@ An empty `servers` array starts a chat with only built-in tools.
 
 Relay starts every configured server for discovery. Only configure
 commands you trust to run locally. Set `"approved": true` to let chat
-invoke tools from that server. The default is `false`.
+invoke tools, list and read resources, or list and retrieve prompts from
+that server. The default is `false`.
 
 ### Approval rules
 
@@ -96,6 +102,31 @@ An `ask` rule shows the tool name and its validated arguments in an
 interactive terminal. Type `y` or `yes` to approve that call. Enter, any
 other answer, or end of input declines it. Piped chat also declines calls
 that need approval.
+
+### Use MCP resources and prompts
+
+Ask Relay to list resources from a server or to read a known URI. The
+bundled research server exposes `relay://research/report-guide`. Relay can
+also list URI templates for servers that provide parameterized resources.
+
+Use these commands inside chat to list a server's prompts and run one
+with its required arguments. The listing shows each prompt's arguments.
+Values in the JSON object must be strings.
+
+~~~text
+/prompts research
+/prompt research research_brief {"topic":"PostgreSQL indexing"}
+~~~
+
+`/prompts` displays the listing locally. `/prompt` sends the selected
+template to Groq as part of the current turn. Resource and prompt
+operations use the same approval rules as other tools. To set an explicit
+rule, use the applicable name below, replacing `SERVER` with its name.
+
+- `relay_mcp_resource_list_SERVER`
+- `relay_mcp_resource_read_SERVER`
+- `relay_mcp_prompt_list_SERVER`
+- `relay_mcp_prompt_get_SERVER`
 
 ### Save a research report
 

@@ -15,6 +15,25 @@ class SearchResults(BaseModel):
     results: list[wikipedia.SearchHit]
 
 
+@server.resource("relay://research/report-guide")
+def report_guide() -> str:
+    """Describe the structure and sourcing of a short research report."""
+    return (
+        "Start with a short summary, then give the findings and a list of sources. "
+        "Link findings to their sources and identify questions the sources leave open."
+    )
+
+
+@server.prompt()
+def research_brief(topic: str) -> str:
+    """Prepare a short, sourced research brief on a topic."""
+    return (
+        f"Prepare a research brief on this topic: {topic!r}. "
+        "Read relay://research/report-guide for the report structure. "
+        "Use the Wikipedia search tool and cite the articles you used."
+    )
+
+
 @server.tool()
 async def search_wikipedia(
     query: Annotated[str, Field(min_length=1, description="Text to search for")],

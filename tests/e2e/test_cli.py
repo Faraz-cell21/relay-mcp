@@ -198,7 +198,7 @@ class ChatCLITests(unittest.TestCase):
         )
         self.assertEqual(errors, "")
 
-    def test_round_limit_stops_execution_and_discards_unfinished_turn(self):
+    def test_round_limit_stops_execution_and_keeps_completed_tool_results(self):
         handler = Mock(return_value=1)
         tool = Tool("example", "Example tool.", ToolArguments, handler, approved=True)
         repeated = [
@@ -212,7 +212,9 @@ class ChatCLITests(unittest.TestCase):
             )
         self.assertEqual(handler.call_count, MAX_TOOL_ROUNDS)
         self.assertEqual(requests[-1]["messages"][-1]["content"], "Next question.")
-        self.assertEqual(len(requests[-1]["messages"]), 2)
+        prior_messages = requests[-1]["messages"]
+        self.assertEqual(prior_messages[:-2], requests[-2]["messages"])
+        self.assertIn("tool execution limit", prior_messages[-2]["content"])
         self.assertIn("tool execution limit", errors)
         self.assertIn("Relay: Next answer.", output)
 
@@ -272,6 +274,99 @@ class ChatCLITests(unittest.TestCase):
         config_path = root.parent / "mcp.json"
         config_path.write_text(json.dumps(config), encoding="utf-8")
         return "--mcp-config", str(config_path)
+
+    def test_selected_prompt_replans_after_resource_failure(self):
+        def plan(*steps):
+            return json.dumps({"steps": [
+                {"description": description, "status": status} for description, status in steps
+            ]})
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "reports"
+            root.mkdir()
+            requests, output, errors = self.run_session(
+                '/prompts research\n/prompt research research_brief {"topic":"Example"}\n'
+                "What happened?\n",
+                [
+                    completion(
+                        None,
+                        tool_call("update_plan", plan(
+                            ("Read the report guide", "pending"),
+                            ("Research Example", "pending"),
+                            ("Check a second source", "pending"),
+                        ), "plan"),
+                        tool_call("relay_mcp_resource_list_research", "{}", "list"),
+                    ),
+                    completion(None, tool_call(
+                        "relay_mcp_resource_read_research", '{"uri":"relay://research/missing"}', "missing"
+                    )),
+                    completion(
+                        None,
+                        tool_call(
+                            "relay_mcp_resource_read_research",
+                            '{"uri":"relay://research/report-guide"}',
+                            "guide",
+                        ),
+                        tool_call("mcp_research_search_wikipedia", '{"query":"Example"}', "search"),
+                    ),
+                    completion(None, tool_call("update_plan", plan(
+                        ("Read the report guide", "completed"),
+                        ("Research Example", "completed"),
+                        ("Check a second source", "blocked"),
+                    ), "replan")),
+                    completion("Prepared a brief using the available source."),
+                    completion("One source was used."),
+                ],
+                *self.phase_six_config(root),
+            )
+
+        self.assertIn('"name": "research_brief"', output)
+        self.assertIn('"name": "topic"', output)
+        self.assertEqual(requests[0]["messages"][-1]["role"], "user")
+        self.assertIn("Prepare a research brief on this topic: 'Example'", requests[0]["messages"][-1]["content"])
+        exposed = {tool["function"]["name"] for tool in requests[0]["tools"]}
+        self.assertNotIn("relay_mcp_prompt_get_research", exposed)
+        def result(request, message=-1):
+            return json.loads(requests[request]["messages"][message]["content"])
+
+        self.assertEqual(result(1)["result"]["resources"][0]["uri"], "relay://research/report-guide")
+        self.assertEqual(result(2), {"error": "Tool execution failed."})
+        self.assertIn("short summary", result(3, -2)["result"]["contents"][0]["text"])
+        self.assertEqual(result(3)["result"]["results"][0]["title"], "Example")
+        self.assertEqual(result(4)["result"]["steps"][-1]["status"], "blocked")
+        self.assertIn("Unfinished steps\n- Check a second source (blocked)", output)
+        self.assertEqual(output.count("Unfinished steps"), 1)
+        self.assertIn("Check a second source (blocked)", requests[5]["messages"][-2]["content"])
+        self.assertEqual(errors, "")
+
+    def test_context_operations_obey_tool_approval_policies(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "reports"
+            root.mkdir()
+            policy = root.parent / "policy.yaml"
+            policy.write_text(
+                "relay_mcp_prompt_list_research: deny\n"
+                "relay_mcp_prompt_get_research: ask\n"
+                "relay_mcp_resource_read_research: deny\n",
+                encoding="utf-8",
+            )
+            requests, _, errors = self.run_session(
+                '/prompts research\n/prompt research research_brief {"topic":"Example"}\nRead the guide.\n',
+                [
+                    completion(None, tool_call(
+                        "relay_mcp_resource_read_research", '{"uri":"relay://research/report-guide"}', "read"
+                    )),
+                    completion("Reading the guide was denied."),
+                ],
+                *self.phase_six_config(root),
+                "--approval-policies", str(policy),
+            )
+
+        self.assertEqual(errors.count("Tool execution denied."), 2)
+        self.assertEqual(requests[0]["messages"][-1]["content"], "Read the guide.")
+        self.assertEqual(
+            json.loads(requests[1]["messages"][-1]["content"]), {"error": "Tool execution denied."}
+        )
 
     def test_research_can_be_saved_after_terminal_approval(self):
         with TemporaryDirectory() as directory:
